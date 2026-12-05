@@ -2,6 +2,14 @@
 
 # 宗主 Zongzhu Bot
 
+## 微雪 1.75C 定制版
+
+这份仓库保留宗主的上游历史，并在此基础上加入 Waveshare ESP32-S3-Touch-AMOLED-1.75C 的定制固件。最新版为 **2.5.2.16**，支持「小喵」和「喵喵」唤醒、圆屏表情、答案之书和可接入飞书的会议纪要。
+
+[1.75C 使用、刷机与构建](docs/1.75c.md) · [会议录音中转](meeting-relay/README.md) · [固件发布](https://github.com/ayziling-lgtm/zongzhu-175c/releases)
+
+以下为上游宗主项目说明。
+
 ![宗主：黑底圆屏上一对白色眼睛的桌面语音终端](docs/images/banner.jpg)
 
 [![固件](https://img.shields.io/badge/固件-2.5.2.9-black)](https://github.com/Liu-zhongxian/zongzhu-bot/releases/latest)

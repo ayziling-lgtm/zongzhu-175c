@@ -3,9 +3,6 @@
 name: Web flasher
 
 on:
-  push:
-    branches: [main]
-    paths: ["web/**", "firmware/**", "tools/build_web.py", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
