@@ -1,0 +1,12 @@
+.DS_Store
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+*.wav
+*.aiff
+*.m4a
+/meeting-data/
+/local/meeting-speech

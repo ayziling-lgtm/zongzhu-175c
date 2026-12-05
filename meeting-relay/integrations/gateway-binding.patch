@@ -1,0 +1,44 @@
+diff --git a/xiaozhi-esp32-server/main/xiaozhi-server/core/gateway/control.py b/xiaozhi-esp32-server/main/xiaozhi-server/core/gateway/control.py
+--- a/xiaozhi-esp32-server/main/xiaozhi-server/core/gateway/control.py
++++ b/xiaozhi-esp32-server/main/xiaozhi-server/core/gateway/control.py
+@@ -14,6 +14,7 @@
+ BOARD_ACTIONS = {
+     "volume": ("self.audio_speaker.set_volume", "volume"),
+     "brightness": ("self.screen.set_brightness", "brightness"),
++    "meeting_relay": ("self.meeting.set_relay_url", "url"),
+     "theme": ("self.screen.set_theme", "theme"),
+     "reboot": ("self.reboot", None),
+     "wifi_config": ("self.system.reconfigure_wifi", None),
+@@ -66,6 +67,8 @@
+             raise ControlError("要填 0–100 的数")
+     if action == "theme" and value not in ("light", "dark"):
+         raise ControlError("主题只能是 light 或 dark")
++    if action == "meeting_relay" and not isinstance(value, str):
++        raise ControlError("录音中转地址须为字符串")
+     return value
+ 
+ 
+@@ -78,6 +81,10 @@
+         if action in LEAVING and "没有回应" in str(e):
+             return {"message": LEAVING[action]}
+         raise ControlError(str(e)) from None
++    if action == "meeting_relay":
++        if board_tools.tool_json(result) is not True:
++            raise ControlError("板子未确认保存录音中转地址")
++        return {"message": "录音中转地址已保存"}
+     if action == "theme" and board_tools.tool_json(result) is False:
+         raise ControlError("板子没有这个主题")
+     if action in LEAVING:
+diff --git a/xiaozhi-esp32-server/main/xiaozhi-server/core/gateway/page.py b/xiaozhi-esp32-server/main/xiaozhi-server/core/gateway/page.py
+--- a/xiaozhi-esp32-server/main/xiaozhi-server/core/gateway/page.py
++++ b/xiaozhi-esp32-server/main/xiaozhi-server/core/gateway/page.py
+@@ -106,6 +106,9 @@
+             if action in speaker_control.ACTIONS:
+                 return web.json_response(await speaker_control.act(self.config, body.get("device"), action,
+                                                                     body.get("value")))
++            if (action == "meeting_relay" and request.remote not in LOCAL
++                    and not control.password_required(self.config)):
++                return web.json_response({"error": "请在网关电脑本机设置录音中转"}, status=403)
+             if action not in control.BOARD_ACTIONS:
+                 return web.json_response({"error": f"不认识的操作 {action}"}, status=400)
+             conn, reason = _board_conn(body.get("device"))
