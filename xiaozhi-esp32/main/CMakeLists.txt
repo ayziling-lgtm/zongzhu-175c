@@ -1062,6 +1062,10 @@ if(NOT LANG_DIR STREQUAL "en-US")
 endif()
 
 file(GLOB COMMON_SOUNDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/common/*.ogg)
+if(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C)
+    set(ZONGZHU_ANSWER_RATTLE
+        "${CMAKE_CURRENT_SOURCE_DIR}/boards/${BOARD_DIR}/interaction_sounds/zongzhu_rattle.ogg")
+endif()
 
 # If target chip is ESP32, exclude specific files to avoid build errors
 if(CONFIG_IDF_TARGET_ESP32)
@@ -1121,7 +1125,7 @@ if(CONFIG_BOARD_TYPE_ESP32_P4_FUNCTION_EV_BOARD)
     )
 endif()
 idf_component_register(SRCS ${SOURCES}
-                    EMBED_FILES ${LANG_SOUNDS} ${COMMON_SOUNDS}
+                    EMBED_FILES ${LANG_SOUNDS} ${COMMON_SOUNDS} ${ZONGZHU_ANSWER_RATTLE}
                     INCLUDE_DIRS ${INCLUDE_DIRS}
                     WHOLE_ARCHIVE
                     PRIV_REQUIRES
@@ -1129,6 +1133,7 @@ idf_component_register(SRCS ${SOURCES}
                         esp_psram
                         esp_netif
                         esp_eth
+                        esp_http_client
                         esp_driver_gpio
                         esp_driver_uart
                         esp_driver_spi
@@ -1350,6 +1355,14 @@ function(build_default_assets_bin)
         list(APPEND BUILD_ARGS "--extra_files" "${DEFAULT_ASSETS_EXTRA_FILES}")
         file(GLOB EXTRA_ASSET_FILES CONFIGURE_DEPENDS "${DEFAULT_ASSETS_EXTRA_FILES}/*")
         list(APPEND DEFAULT_ASSETS_DEPENDENCIES ${EXTRA_ASSET_FILES})
+    endif()
+
+    if(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C)
+        set(SETTINGS_FONT_FILE "${NOTO_FONTS_PATH}/cbin/font_noto_sans_common_20_4.bin")
+        if(NOT SETTINGS_FONT_FILE STREQUAL COMMON_TEXT_FONT_FILE)
+            list(APPEND BUILD_ARGS "--extra_file" "${SETTINGS_FONT_FILE}")
+            list(APPEND DEFAULT_ASSETS_DEPENDENCIES "${SETTINGS_FONT_FILE}")
+        endif()
     endif()
 
     list(APPEND BUILD_ARGS "--esp_sr_model_path" "${ESP_SR_MODEL_PATH}")

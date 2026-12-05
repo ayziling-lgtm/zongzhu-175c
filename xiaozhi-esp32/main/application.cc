@@ -215,6 +215,8 @@ void Application::Run() {
         if (bits & MAIN_EVENT_PLAYBACK_DRAINED) {
             if (audio_service_.IsPlaybackIdle()) {
                 notify_player_.OnPlaybackDrained();
+                FinishIdleSound();
+                FinishTtsPlayback();
             }
             // Deferred listening start (auto mode): the playback queue has
             // drained, so it is now safe to enable voice processing.
@@ -237,9 +239,17 @@ void Application::Run() {
             HandleStopListeningEvent();
         }
 
-        if (bits & MAIN_EVENT_SEND_AUDIO) {
+        bool can_drain_capture = true;
+#if CONFIG_CAPTURE_DURING_WAKE_CONNECTION
+        can_drain_capture = GetDeviceState() != kDeviceStateConnecting;
+#endif
+        if ((bits & MAIN_EVENT_SEND_AUDIO) && can_drain_capture) {
             while (auto packet = audio_service_.PopPacketFromSendQueue()) {
-                if (bot_waiting_) {
+                const auto state = GetDeviceState();
+                const bool capturing = state == kDeviceStateListening ||
+                                       (state == kDeviceStateSpeaking &&
+                                        listening_mode_ == kListeningModeRealtime);
+                if (bot_waiting_ || !capturing) {
                     continue;
                 }
                 if (protocol_ && !protocol_->SendAudio(std::move(packet))) {
@@ -671,18 +681,13 @@ void Application::InitializeProtocol() {
             if (strcmp(state->valuestring, "start") == 0) {
                 Schedule([this]() {
                     aborted_ = false;
+                    pending_tts_stop_ = false;
                     SetDeviceState(kDeviceStateSpeaking);
                 });
             } else if (strcmp(state->valuestring, "stop") == 0) {
                 Schedule([this]() {
-                    if (GetDeviceState() == kDeviceStateSpeaking) {
-                        if (bot_waiting_ || !bot_reply_text_.empty() ||
-                            listening_mode_ == kListeningModeManualStop) {
-                            SetDeviceState(kDeviceStateIdle);
-                        } else {
-                            SetDeviceState(kDeviceStateListening);
-                        }
-                    }
+                    pending_tts_stop_ = GetDeviceState() == kDeviceStateSpeaking;
+                    FinishTtsPlayback();
                 });
             } else if (strcmp(state->valuestring, "sentence_start") == 0) {
                 auto text = cJSON_GetObjectItem(root, "text");
@@ -993,6 +998,12 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
         return;
     }
 
+#if CONFIG_CAPTURE_DURING_WAKE_CONNECTION
+    // Capture the first words while the protocol opens and wake audio is encoded.
+    // SEND_AUDIO keeps the existing bounded queue until listen/start has been sent.
+    audio_service_.EnableVoiceProcessing(true, true);
+#endif
+
     if (!protocol_->IsAudioChannelOpened()) {
         // Schedule to let the state change be processed first (UI update),
         // then continue with OpenAudioChannel which may block for ~1 second
@@ -1032,6 +1043,11 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
     // Set the chat state to wake word detected
     protocol_->SendWakeWordDetected(wake_word);
     SetListeningMode(GetDefaultListeningMode());
+#if CONFIG_CAPTURE_DURING_WAKE_CONNECTION
+    if (audio_service_.IsAudioProcessorRunning()) {
+        StartListeningAudio();
+    }
+#endif
 #else
     // Set flag to play popup sound after state changes to listening
     // (PlaySound here would be cleared by ResetDecoder in EnableVoiceProcessing)
@@ -1046,6 +1062,13 @@ void Application::HandleStateChangedEvent() {
     // Any state change invalidates a pending deferred listening start;
     // the Listening case below re-arms it when needed.
     pending_listening_start_ = false;
+    if (new_state != kDeviceStateSpeaking) {
+        pending_tts_stop_ = false;
+    }
+    if (new_state != kDeviceStateIdle && idle_sound_playing_) {
+        idle_sound_playing_ = false;
+        audio_service_.ResetDecoder();
+    }
 
     auto& board = Board::GetInstance();
     auto display = board.GetDisplay();
@@ -1069,7 +1092,7 @@ void Application::HandleStateChangedEvent() {
                 }
             }
             audio_service_.EnableVoiceProcessing(false);
-            audio_service_.EnableWakeWordDetection(true);
+            audio_service_.EnableWakeWordDetection(!idle_sound_playing_);
             break;
         case kDeviceStateConnecting:
             display->SetStatus(Lang::Strings::CONNECTING);
@@ -1123,13 +1146,14 @@ void Application::HandleStateChangedEvent() {
 void Application::StartListeningAudio() {
     // Runs in the main loop, either directly from HandleStateChangedEvent or
     // deferred via MAIN_EVENT_PLAYBACK_DRAINED once the playback queue drains.
-    if (GetDeviceState() != kDeviceStateListening) {
+    if (GetDeviceState() != kDeviceStateListening || !protocol_) {
         return;
     }
 
     // Send the start listening command
     protocol_->SendStartListening(listening_mode_);
     audio_service_.EnableVoiceProcessing(true);
+    xEventGroupSetBits(event_group_, MAIN_EVENT_SEND_AUDIO);
 
     ConfigureWakeWordForListening();
 
@@ -1137,6 +1161,19 @@ void Application::StartListeningAudio() {
     if (play_popup_on_listening_) {
         play_popup_on_listening_ = false;
         audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+    }
+}
+
+void Application::FinishTtsPlayback() {
+    if (!pending_tts_stop_ || GetDeviceState() != kDeviceStateSpeaking ||
+        !audio_service_.IsPlaybackIdle()) {
+        return;
+    }
+    pending_tts_stop_ = false;
+    if (bot_waiting_ || !bot_reply_text_.empty() || listening_mode_ == kListeningModeManualStop) {
+        SetDeviceState(kDeviceStateIdle);
+    } else {
+        SetDeviceState(kDeviceStateListening);
     }
 }
 
@@ -1430,6 +1467,31 @@ void Application::SetAecMode(AecMode mode) {
 }
 
 void Application::PlaySound(const std::string_view& sound) { audio_service_.PlaySound(sound); }
+
+bool Application::PlayIdleSound(const std::string_view& sound) {
+    if (GetDeviceState() != kDeviceStateIdle || bot_waiting_ || idle_sound_playing_ ||
+        !audio_service_.IsWakeWordRunning() || !audio_service_.IsPlaybackIdle() ||
+        (protocol_ && protocol_->IsAudioChannelOpened())) {
+        return false;
+    }
+    idle_sound_playing_ = true;
+    audio_service_.EnableWakeWordDetection(false);
+    if (!audio_service_.PlaySound(sound, false)) {
+        FinishIdleSound();
+        return false;
+    }
+    return true;
+}
+
+void Application::FinishIdleSound() {
+    if (!idle_sound_playing_) {
+        return;
+    }
+    idle_sound_playing_ = false;
+    if (GetDeviceState() == kDeviceStateIdle) {
+        audio_service_.EnableWakeWordDetection(true);
+    }
+}
 
 void Application::ResetProtocol() {
     Schedule([this]() {

@@ -117,6 +117,8 @@ public:
     void SetAecMode(AecMode mode);
     AecMode GetAecMode() const { return aec_mode_; }
     void PlaySound(const std::string_view& sound);
+    // Call from the application task (use Schedule from UI callbacks).
+    bool PlayIdleSound(const std::string_view& sound);
     AudioService& GetAudioService() { return audio_service_; }
     
     /**
@@ -151,6 +153,8 @@ private:
     bool assets_version_checked_ = false;
     bool play_popup_on_listening_ = false;  // Flag to play popup sound after state changes to listening
     bool pending_listening_start_ = false;  // Waiting for playback to drain before starting listening (auto mode)
+    bool pending_tts_stop_ = false;
+    bool idle_sound_playing_ = false;
     int clock_ticks_ = 0;
     bool bot_waiting_ = false;
     int64_t bot_wait_started_ = 0;
@@ -172,6 +176,8 @@ private:
     void BeginWakeWordInvoke(const std::string& wake_word);
     void ContinueWakeWordInvoke(const std::string& wake_word);
     void StartListeningAudio();
+    void FinishTtsPlayback();
+    void FinishIdleSound();
     void ConfigureWakeWordForListening();
     void ShowBotIdle();
     void StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles);

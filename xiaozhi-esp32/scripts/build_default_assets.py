@@ -660,6 +660,10 @@ def read_custom_wake_word_from_sdkconfig(sdkconfig_path):
                 # Extract string value (remove quotes)
                 value = line.split('=', 1)[1].strip('"')
                 config_values['display'] = value
+            elif line.startswith('CONFIG_CUSTOM_WAKE_WORD_ALTERNATE='):
+                config_values['alternate'] = line.split('=', 1)[1].strip('"')
+            elif line.startswith('CONFIG_CUSTOM_WAKE_WORD_ALTERNATE_DISPLAY='):
+                config_values['alternate_display'] = line.split('=', 1)[1].strip('"')
             elif 'CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=' in line and not line.startswith('#'):
                 # Extract numeric value
                 value = line.split('=', 1)[1]
@@ -677,11 +681,15 @@ def read_custom_wake_word_from_sdkconfig(sdkconfig_path):
         'wake_word' in config_values and 
         'display' in config_values and 
         'threshold' in config_values):
-        return {
+        result = {
             'wake_word': config_values['wake_word'],
             'display': config_values['display'],
             'threshold': config_values['threshold'] / 100.0  # Convert to decimal (20 -> 0.2)
         }
+        if config_values.get('alternate') and config_values.get('alternate_display'):
+            result['alternate'] = config_values['alternate']
+            result['alternate_display'] = config_values['alternate_display']
+        return result
     
     return None
 
@@ -810,7 +818,7 @@ def get_emoji_collection_path(default_emoji_collection, noto_fonts_path, project
 def build_assets_integrated(wakenet_model_paths, multinet_model_paths, text_font_path,
                             emoji_collection_path, extra_files_path, output_path,
                             multinet_model_info=None, font_bundle_id=None, max_size=None,
-                            idf_target=None):
+                            idf_target=None, extra_file_paths=()):
     """
     Build assets using integrated functions (no external dependencies)
     """
@@ -834,7 +842,14 @@ def build_assets_integrated(wakenet_model_paths, multinet_model_paths, text_font
         ) if (wakenet_model_paths or multinet_model_paths) else None
         text_font = process_text_font(text_font_path, assets_dir) if text_font_path else None
         emoji_collection = process_emoji_collection(emoji_collection_path, assets_dir) if emoji_collection_path else None
-        extra_files = process_extra_files(extra_files_path, assets_dir) if extra_files_path else None
+        extra_files = process_extra_files(extra_files_path, assets_dir) or []
+        for path in extra_file_paths:
+            name = os.path.basename(path)
+            dest = os.path.join(assets_dir, name)
+            if os.path.exists(dest):
+                raise ValueError(f"Asset already exists: {name}")
+            shutil.copy2(path, dest)
+            extra_files.append(name)
         
         # Generate index.json
         generate_index_json(assets_dir, srmodels, text_font, emoji_collection, extra_files,
@@ -891,6 +906,8 @@ def main():
     parser.add_argument('--esp_sr_model_path', help='Path to ESP-SR model directory')
     parser.add_argument('--noto_fonts_path', help='Path to noto-fonts component directory')
     parser.add_argument('--extra_files', help='Path to extra files directory to be included in assets')
+    parser.add_argument('--extra_file', action='append', default=[],
+                        help='Include an additional asset file; can be repeated')
     parser.add_argument('--max_size', type=lambda v: int(v, 0), default=None,
                         help='Fail if assets.bin exceeds this many bytes (decimal or 0x hex)')
     
@@ -993,12 +1010,20 @@ def main():
                 }
             ]
         }
-        print(f"  custom wake word: {custom_wake_word_config['wake_word']} ({custom_wake_word_config['display']})")
+        if 'alternate' in custom_wake_word_config:
+            multinet_model_info["commands"].append({
+                "command": custom_wake_word_config['alternate'],
+                "text": custom_wake_word_config['alternate_display'],
+                "action": "wake",
+            })
+        for command in multinet_model_info["commands"]:
+            print(f"  custom wake word: {command['command']} ({command['text']})")
         print(f"  wake word language: {language}")
         print(f"  wake word threshold: {custom_wake_word_config['threshold']}")
     
     # Check if we have anything to build
-    if not wakenet_model_paths and not multinet_model_paths and not text_font_path and not emoji_collection_path and not extra_files_path and not multinet_model_info:
+    if not any((wakenet_model_paths, multinet_model_paths, text_font_path, emoji_collection_path,
+                extra_files_path, args.extra_file, multinet_model_info)):
         print("Warning: No assets to build (no SR models, text font, emoji collection, extra files, or custom wake word)")
         # Create an empty assets.bin file
         os.makedirs(os.path.dirname(args.output), exist_ok=True)
@@ -1011,7 +1036,7 @@ def main():
     success = build_assets_integrated(
         wakenet_model_paths, multinet_model_paths, text_font_path, emoji_collection_path,
         extra_files_path, args.output, multinet_model_info, font_bundle_id, args.max_size,
-        idf_target=idf_target)
+        idf_target=idf_target, extra_file_paths=args.extra_file)
     
     if not success:
         sys.exit(1)

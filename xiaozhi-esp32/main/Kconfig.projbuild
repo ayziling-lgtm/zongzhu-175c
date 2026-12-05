@@ -655,6 +655,14 @@ config ZONGZHU_EYE_UI
         modes instead of the stock emoji UI. Enabled by the lichuang-dev-zongzhu
         and m5stack-stopwatch-zongzhu variants.
 
+config ZONGZHU_MEETING_RELAY_URL
+    string "1.75C meeting relay base URL"
+    default ""
+    depends on BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+    help
+        Optional fallback URL for the meeting transcription relay. A value
+        saved using the board's user-only MCP relay tool takes precedence.
+
 choice XIAOZHI_NETWORK_TYPE
     prompt "Network Type"
     depends on BOARD_TYPE_WAVESHARE_ESP32_P4_NANO
@@ -968,6 +976,22 @@ config CUSTOM_WAKE_WORD_DISPLAY
     help
         Greeting sent to the server after wake word detection
 
+config CUSTOM_WAKE_WORD_ALTERNATE
+    string "Alternate Custom Wake Word"
+    default "miao miao" if BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+    default ""
+    depends on USE_CUSTOM_WAKE_WORD
+    help
+        Optional second wake phrase, using the same format as the primary phrase.
+
+config CUSTOM_WAKE_WORD_ALTERNATE_DISPLAY
+    string "Alternate Custom Wake Word Display"
+    default "喵喵" if BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+    default ""
+    depends on USE_CUSTOM_WAKE_WORD
+    help
+        Greeting sent to the server when the alternate phrase is recognized.
+
 config CUSTOM_WAKE_WORD_THRESHOLD
     int "Custom Wake Word Threshold (%)"
     default 20
@@ -998,9 +1022,23 @@ config USE_AUDIO_PROCESSOR
     default y
     depends on (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32P4 || IDF_TARGET_ESP32S31) && SPIRAM
     help
-        Enable the shared AFE uplink path with AEC and VAD. Noise suppression
-        is not enabled because this project does not provide an NSNet model.
+        Enable the shared AFE uplink path with AEC and VAD.
         Requires ESP32-S3, ESP32-P4, or ESP32-S31 with PSRAM.
+
+config USE_WEBRTC_NOISE_SUPPRESSION
+    bool "Use WebRTC microphone noise suppression"
+    default y if BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+    depends on USE_AUDIO_PROCESSOR && SR_NSN_WEBRTC
+    help
+        Reduce stationary background noise without an additional speech model.
+
+config CAPTURE_DURING_WAKE_CONNECTION
+    bool "Capture speech while opening the wake-word audio channel"
+    default y if BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+    depends on USE_AUDIO_PROCESSOR && SEND_WAKE_WORD_DATA
+    help
+        Buffer microphone audio during wake-word encoding and connection setup.
+        The device sends it once the session has entered listening mode.
 
 config USE_DEVICE_AEC
     bool "Enable Device-Side AEC"

@@ -1,8 +1,6 @@
 #pragma once
-// QMI8658 motion input for the Zongzhu boards: tilt for eye gaze and a
-// left-right shake gesture (detection in motion_gesture.h). Shares the codec
-// I2C bus. The including board's config.h maps chip axes to screen axes with
-// QMI8658_SCREEN_X/Y.
+// QMI8658 6-axis IMU input for Zongzhu boards: 3D accel + gyro Z for tilt,
+// shake, face-down flip, upside-down hold, tap jolt, and desk spin.
 
 #include <driver/i2c_master.h>
 #include <esp_log.h>
@@ -17,14 +15,19 @@
 #error "Define QMI8658_SCREEN_X/Y in the board config.h before including qmi8658_motion.h"
 #endif
 
+#ifndef QMI8658_SCREEN_Z
+#define QMI8658_SCREEN_Z(a) (a[2])
+#endif
+
 class Qmi8658Motion {
 public:
     using TiltCallback = MotionGesture::TiltCallback;
     using ShakeCallback = MotionGesture::ShakeCallback;
+    using EventCallback = MotionGesture::EventCallback;
 
     explicit Qmi8658Motion(i2c_master_bus_handle_t bus) : bus_(bus) {}
 
-    bool Start(TiltCallback on_tilt, ShakeCallback on_shake) {
+    bool Start(TiltCallback on_tilt, ShakeCallback on_shake, EventCallback on_event = nullptr) {
         for (uint8_t addr : {0x6B, 0x6A}) {
             if (i2c_master_probe(bus_, addr, 50) == ESP_OK && Attach(addr))
                 break;
@@ -33,16 +36,19 @@ public:
             ESP_LOGW(kTag, "QMI8658 not found, motion disabled");
             return false;
         }
-        gesture_.SetCallbacks(std::move(on_tilt), std::move(on_shake));
+        gesture_.SetCallbacks(std::move(on_tilt), std::move(on_shake), std::move(on_event));
         xTaskCreate([](void* arg) { static_cast<Qmi8658Motion*>(arg)->Loop(); }, "imu_motion",
-                    3072, this, 2, nullptr);
+                    3584, this, 2, nullptr);
         return true;
     }
+
+    void ResetPendant() { gesture_.ResetPendant(); }
 
 private:
     static constexpr const char* kTag = "Qmi8658Motion";
     static constexpr uint32_t kPeriodMs = 20;
-    static constexpr float kLsbPerG = 8192.0f;  // +-4g range
+    static constexpr float kLsbPerG = 8192.0f;    // +-4g range
+    static constexpr float kLsbPerDps = 64.0f;    // +-512 dps range
 
     i2c_master_bus_handle_t bus_;
     i2c_master_dev_handle_t dev_ = nullptr;
@@ -84,14 +90,17 @@ private:
     void Loop() {
         while (true) {
             vTaskDelay(pdMS_TO_TICKS(kPeriodMs));
-            uint8_t raw[6];
+            uint8_t raw[12];
             if (!Read(0x35, raw, sizeof(raw)))
                 continue;
-            float a[3];
-            for (int i = 0; i < 3; ++i)
+            float a[3], g[3];
+            for (int i = 0; i < 3; ++i) {
                 a[i] = static_cast<int16_t>(raw[i * 2] | (raw[i * 2 + 1] << 8)) / kLsbPerG;
+                g[i] = static_cast<int16_t>(raw[6 + i * 2] | (raw[6 + i * 2 + 1] << 8)) / kLsbPerDps;
+            }
             gesture_.Feed(QMI8658_SCREEN_X(a), QMI8658_SCREEN_Y(a),
-                          xTaskGetTickCount() * portTICK_PERIOD_MS);
+                          xTaskGetTickCount() * portTICK_PERIOD_MS,
+                          QMI8658_SCREEN_Z(a), g[2]);
         }
     }
 };

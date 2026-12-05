@@ -52,6 +52,7 @@
 #define AS_EVENT_WAKE_WORD_RUNNING (1 << 1)
 #define AS_EVENT_AUDIO_PROCESSOR_RUNNING (1 << 2)
 #define AS_EVENT_AUDIO_INPUT_STOP_REQUEST (1 << 4)
+#define AS_EVENT_PCM_CAPTURE_RUNNING (1 << 5)
 
 #define AS_OPUS_GET_FRAME_DRU_ENUM(duration_ms)                  \
     ((duration_ms) == 5     ? ESP_OPUS_ENC_FRAME_DURATION_5_MS   \
@@ -101,6 +102,7 @@ struct AudioTask {
     uint32_t timestamp = 0;
     uint32_t playback_id = 0;
     uint32_t media_position_ms = 0;
+    uint32_t capture_generation = 0;
 };
 
 struct DebugStatistics {
@@ -113,6 +115,10 @@ struct DebugStatistics {
 
 class AudioService {
 public:
+    // The input task owns the codec. A capture sink runs in that task, so it must
+    // return promptly and keep its callback target alive until in-flight reads finish.
+    using PcmCaptureSink = void (*)(const int16_t* samples, size_t frames, size_t channels);
+
     AudioService();
     ~AudioService();
 
@@ -122,7 +128,7 @@ public:
     void EncodeWakeWord();
     std::unique_ptr<AudioStreamPacket> PopWakeWordPacket();
     const std::string& GetLastWakeWord() const;
-    bool IsVoiceDetected() const { return voice_detected_; }
+    bool IsVoiceDetected() const { return voice_detected_.load(); }
     bool IsIdle();
     bool IsPlaybackIdle();
     bool IsWakeWordRunning() const {
@@ -135,7 +141,7 @@ public:
 
     void EnableWakeWordDetection(bool enable);
     void ReleaseWakeWordResources();
-    void EnableVoiceProcessing(bool enable);
+    void EnableVoiceProcessing(bool enable, bool preserve_playback = false);
     void EnableAudioTesting(bool enable);
     void EnableDeviceAec(bool enable);
 
@@ -143,8 +149,11 @@ public:
 
     bool PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> packet, bool wait = false);
     std::unique_ptr<AudioStreamPacket> PopPacketFromSendQueue();
-    void PlaySound(const std::string_view& sound);
+    bool PlaySound(const std::string_view& sound, bool wait = true);
     bool ReadAudioData(std::vector<int16_t>& data, int sample_rate, int samples);
+    bool BeginPcmCapture(PcmCaptureSink sink);
+    bool SetPcmCapturePaused(PcmCaptureSink sink, bool paused);
+    void EndPcmCapture(PcmCaptureSink sink);
     void ResetDecoder();
     void SetModelsList(srmodel_list_t* models_list);
 
@@ -157,6 +166,9 @@ private:
     void* opus_decoder_ = nullptr;
     std::mutex decoder_mutex_;
     std::mutex input_resampler_mutex_;
+    std::mutex pcm_capture_mutex_;
+    std::atomic<PcmCaptureSink> pcm_capture_sink_{nullptr};
+    std::atomic<uint32_t> pcm_capture_epoch_{0};
     esp_ae_rate_cvt_handle_t input_resampler_ = nullptr;
     esp_ae_rate_cvt_handle_t output_resampler_ = nullptr;
 
@@ -194,11 +206,12 @@ private:
     bool output_in_flight_ = false;
     bool playback_drained_notified_ = true;
     uint32_t playback_generation_ = 0;
+    uint32_t capture_generation_ = 0;
     // For server AEC
     FixedQueue<uint32_t, MAX_TIMESTAMPS_IN_QUEUE> timestamp_queue_;
 
     bool audio_engine_initialized_ = false;
-    bool voice_detected_ = false;
+    std::atomic<bool> voice_detected_{false};
 #if CONFIG_USE_DEVICE_AEC
     bool device_aec_enabled_ = true;
 #else
@@ -206,12 +219,23 @@ private:
 #endif
     std::atomic<bool> service_stopped_{true};
     std::atomic<bool> audio_input_need_warmup_{false};
+    std::atomic<float> output_level_{0.0f};
+    std::atomic<float> input_level_{0.0f};
+    std::atomic<float> input_db_{32.0f};
+
+public:
+    float GetOutputLevel() const { return output_level_.load(std::memory_order_relaxed); }
+    float GetInputLevel() const { return input_level_.load(std::memory_order_relaxed); }
+    float GetInputDb() const { return input_db_.load(std::memory_order_relaxed); }
+
+private:
 
     esp_timer_handle_t audio_power_timer_ = nullptr;
     std::chrono::steady_clock::time_point last_input_time_;
     std::chrono::steady_clock::time_point last_output_time_;
 
     void AudioInputTask();
+    void EnsureInputEnabled();
     void AudioOutputTask();
     void OpusCodecTask();
     void PushTaskToEncodeQueue(AudioTaskType type, std::vector<int16_t>&& pcm);

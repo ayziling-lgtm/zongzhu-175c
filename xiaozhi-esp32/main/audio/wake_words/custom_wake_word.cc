@@ -93,6 +93,10 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
 #ifdef CONFIG_CUSTOM_WAKE_WORD
         threshold_ = CONFIG_CUSTOM_WAKE_WORD_THRESHOLD / 100.0f;
         commands_.push_back({CONFIG_CUSTOM_WAKE_WORD, CONFIG_CUSTOM_WAKE_WORD_DISPLAY, "wake"});
+        if (CONFIG_CUSTOM_WAKE_WORD_ALTERNATE[0] && CONFIG_CUSTOM_WAKE_WORD_ALTERNATE_DISPLAY[0]) {
+            commands_.push_back(
+                {CONFIG_CUSTOM_WAKE_WORD_ALTERNATE, CONFIG_CUSTOM_WAKE_WORD_ALTERNATE_DISPLAY, "wake"});
+        }
 #endif
     } else {
         models_ = models_list;

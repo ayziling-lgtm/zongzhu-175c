@@ -245,10 +245,12 @@ void BoxAudioCodec::EnableOutput(bool enable) {
 }
 
 int BoxAudioCodec::Read(int16_t* dest, int samples) {
-    if (input_enabled_) {
-        ESP_ERROR_CHECK_WITHOUT_ABORT(esp_codec_dev_read(input_dev_, (void*)dest, samples * sizeof(int16_t)));
+    if (!input_enabled_) {
+        return 0;
     }
-    return samples;
+    const auto result = esp_codec_dev_read(input_dev_, dest, samples * sizeof(int16_t));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(result);
+    return result == ESP_OK ? samples : 0;
 }
 
 int BoxAudioCodec::Write(const int16_t* data, int samples) {
